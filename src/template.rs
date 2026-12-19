@@ -31,9 +31,7 @@ pub(crate) async fn renderer(mut conn: MySqlConnection, mut rx: MpscReceiver<(Uu
             let tx = tx.clone();
             tokio::task::spawn_blocking(move || render(handlebars, slug, contract, tx));
         }
-        //if let Err(err) = sqlx::query_file!("sql/registration_queue/delete.sql", registration_id, status).execute(&mut conn).await {
-        //    eprintln!("Error while clearing registration queue: {}", err);
-        //}
+        let _ = herald::data::remove_registration_queue_entry(&mut conn, &registration_id, status).await;
     }
 }
 
