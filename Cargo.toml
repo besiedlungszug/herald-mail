@@ -10,3 +10,4 @@ tokio = { version = "1", features = ["rt"] }
 mysql-binlog-connector-rust = "0.3.3"
 uuid = { version = "1", features = ["v7"] }
 herald = { git = "https://github.com/besiedlungszug/herald.git" }
+email-encoding = "0.4.2"

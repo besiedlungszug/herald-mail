@@ -2,7 +2,9 @@ use std::ops::Deref;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use email_encoding::headers::writer::EmailWriter;
 use handlebars::{Handlebars, DirectorySourceOptionsBuilder};
+use handlebars::{Helper, Context, RenderContext, Output, RenderError, Renderable};
 use tokio::sync::mpsc::{Sender as MpscSender, Receiver as MpscReceiver};
 
 use herald::template;
@@ -16,6 +18,7 @@ pub(crate) async fn renderer(mut conn: MySqlConnection, mut rx: MpscReceiver<(Uu
     handlebars.register_templates_directory("skel", DirectorySourceOptionsBuilder::default().tpl_extension(".hbs").build().unwrap()).expect("Error while reading template directory");
     handlebars.set_strict_mode(true);
     handlebars.register_escape_fn(handlebars::no_escape);
+    handlebars.register_helper("encode", Box::new(encode_block));
     let handlebars = Arc::new(handlebars);
     loop {
         let (registration_id, status) = rx.recv().await.expect("Error while reading queue 'upd': closed handle");
@@ -35,6 +38,26 @@ pub(crate) async fn renderer(mut conn: MySqlConnection, mut rx: MpscReceiver<(Uu
         //    eprintln!("Error while clearing registration queue: {}", err);
         //}
     }
+}
+
+fn encode_block<'reg, 'rc>(
+    h: &Helper<'rc>,
+    r: &'reg Handlebars<'reg>,
+    ctx: &'rc Context,
+    rc: &mut RenderContext<'reg, 'rc>,
+    out: &mut dyn Output,
+) -> Result<(), RenderError> {
+    let mut rendered = handlebars::StringOutput::new();
+    if let Some(template) = h.template() {
+        template.render(r, ctx, rc, &mut rendered)?;
+    }
+    let mut output = String::new();
+    {
+        let mut writer = EmailWriter::new(&mut output, 0, 0, false);
+        email_encoding::headers::quoted_string::encode(&rendered.into_string()?, &mut writer).map_err(Box::new).map_err(|e| handlebars::RenderErrorReason::NestedError(e))?;
+    }
+    out.write(&output)?;
+    Ok(())
 }
 
 fn render<'a>(handlebars: impl Deref<Target = Handlebars<'a>>, slug: impl Deref<Target: AsRef<str>>, contract: impl serde::Serialize, tx: MpscSender<String>) -> () {
