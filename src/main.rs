@@ -12,9 +12,16 @@ use mysql_binlog_connector_rust::{
 };
 
 use herald::sqlx::{Connection, MySqlConnection};
+use herald::types::RegistrationQueue;
 
 mod binlog;
 mod template;
+
+async fn enqueue_waiting(queue: RegistrationQueue, tx: tokio::sync::mpsc::Sender<(Uuid, u64)>) -> () {
+    for entry in &queue {
+        tx.send((*entry.0, entry.1)).await.unwrap();
+    }
+}
 
 #[tokio::main]
 async fn main() -> () {
@@ -29,11 +36,12 @@ async fn main() -> () {
         .with_read_timeout(Duration::from_secs(60))
         .with_keepalive(Duration::from_secs(60), Duration::from_secs(10));
     let upd_stream = upd_client.connect();
-    let rnd_conn = MySqlConnection::connect(&url);
+    let mut rnd_conn = MySqlConnection::connect(&url).await.unwrap();
     let mut tasks = JoinSet::<()>::new();
+    let queue = RegistrationQueue::fetch(&mut rnd_conn).await.expect("error while fetching queue");
+    tasks.spawn(crate::template::renderer(rnd_conn, upd_rx, rnd_tx));
+    enqueue_waiting(queue, upd_tx.clone()).await;
     tasks.spawn(crate::binlog::listener(upd_stream.await.unwrap(), upd_tx));
-    tasks.spawn(crate::template::renderer(rnd_conn.await.unwrap(), upd_rx, rnd_tx));
-
 
     let mut target = Path::new("mail").to_path_buf();
     let mut buf = [b'.'; 40];
